@@ -1,8 +1,10 @@
-import { constants, existsSync, mkdirSync, readFileSync, statSync, writeFileSync, accessSync } from "fs";
+import { constants, existsSync, mkdirSync, readFileSync, statSync, accessSync } from "fs";
 import { homedir } from "os";
 import { basename, delimiter, dirname, join, resolve } from "path";
 import { createHash } from "crypto";
 import { Finding } from "./types.js";
+import { redactReport } from "./redact.js";
+import { writeReport } from "./report-output.js";
 
 export interface EnvironmentDoctorResult {
   generated: string;
@@ -130,14 +132,14 @@ export function runEnvironmentDoctor(options: EnvironmentDoctorOptions = {}): En
   const files = fingerprintFiles([...shellFiles, ...agentConfigFiles, ...instructionFiles, ...packageFiles]);
 
   const riskScore = scoreFindings(findings);
-  return {
+  return redactReport({
     generated: new Date().toISOString(),
     summary,
     findings,
     riskScore,
     riskLevel: riskLevel(riskScore),
     files,
-  };
+  });
 }
 
 export function writeEnvironmentBaseline(options: EnvironmentDoctorOptions = {}): EnvironmentBaseline {
@@ -147,7 +149,7 @@ export function writeEnvironmentBaseline(options: EnvironmentDoctorOptions = {})
     result: runEnvironmentDoctor(options),
   };
   mkdirSync(dirname(baselinePath), { recursive: true });
-  writeFileSync(baselinePath, JSON.stringify(baseline, null, 2));
+  writeReport(baselinePath, JSON.stringify(baseline, null, 2));
   return baseline;
 }
 
@@ -421,8 +423,9 @@ function riskLevel(score: number): EnvironmentDoctorResult["riskLevel"] {
 }
 
 export function reportEnvironmentDoctor(result: EnvironmentDoctorResult, options: { json?: boolean; verbose?: boolean; output?: string }): void {
+  result = redactReport(result);
   if (options.output) {
-    writeFileSync(options.output, JSON.stringify(result, null, 2));
+    writeReport(options.output, JSON.stringify(result, null, 2));
     if (!options.json) console.log(`\n📄 Environment report saved to: ${options.output}`);
   }
 

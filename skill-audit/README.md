@@ -336,11 +336,23 @@ coverage and privacy boundaries. Read these before relying on a scan result.
   this package unless a feature you enabled needs it; scanner subprocess
   behavior is governed by the scanners themselves.
 - **Reports may contain sensitive text.** Finding evidence quotes matched
-  source lines. Environment-doctor findings redact secret-like values
-  (`ENV-*-SECRET` rules), but scan-mode findings — including hardcoded-secret
-  detections — keep the matched line (truncated to ~100 characters) as
-  evidence. Treat any generated report (JSON, SARIF, terminal log) as
-  sensitive and store it accordingly.
+  source lines. Canonical API/CLI reports mask known credential formats and
+  common secret assignments, including quoted JSON keys and prefixed names
+  such as `DATABASE_PASSWORD`, across report string values. This is best-effort
+  credential masking, not anonymization: emails, identifying paths, unknown
+  secret formats and other sensitive text may remain. Stable value-derived
+  placeholders expose equality and are not encryption. Review reports before
+  sharing them, and treat JSON, SARIF and terminal logs as sensitive.
+- **Report file permissions and replacement.** JSON/SARIF output and environment
+  baselines are written to a private temporary file beside the destination,
+  then atomically replace its directory entry. On POSIX the new file is 0600
+  (or more restrictive under your umask), including when replacing an existing
+  broadly readable file. A final symlink is replaced, not followed; hard-linked
+  originals are not modified. Existing directories fail rather than being
+  replaced. Use a trusted destination directory: parent-directory symlinks are
+  resolved normally. Windows access depends on directory ACLs; POSIX mode bits
+  do not establish equivalent Windows privacy. Redirected stdout/stderr and
+  copies of older reports remain your responsibility.
 - **Local state.** The tool writes local state under `~/.skill-audit/`
   (environment baselines, gateway config and ledger, global config) and, for
   feed caches, inside the installed package directory. Environment baselines

@@ -1,8 +1,8 @@
 /**
  * Secret redaction for report evidence.
  *
- * Reports are meant to be shared: with a reviewer, a client, a CI artifact, or
- * a release record. Evidence must therefore never carry a live credential.
+ * Reports may be shared with reviewers or stored as CI artifacts. Mask known
+ * credential forms, but treat reports as sensitive: this is not anonymization.
  *
  * Redaction replaces the secret VALUE with a short digest of that value:
  *
@@ -53,16 +53,18 @@ const AUTH_SCHEME_RULE = /\b(Bearer|Basic)(\s+)([A-Za-z0-9._~+/=-]{16,})/g;
 /**
  * `key = "value"` / `token: value` assignments where the value looks like a
  * credential rather than a variable reference or prose.
+ * Accept end-of-evidence instead of a closing quote because analyzers may
+ * truncate a matched source line in the middle of a credential.
  */
 const ASSIGNMENT_RULE =
-  /(\b(?:api[_-]?key|apikey|access[_-]?key|secret[_-]?key|client[_-]?secret|secret|token|password|passwd|pwd|credential|authorization|auth)[A-Za-z0-9_-]*\s*[:=]\s*)(["']?)([^\s"',;]{8,})\2/gi;
+  /(\b(?:[A-Za-z0-9]+[_-])*(?:api[_-]?key|apikey|access[_-]?key|secret[_-]?key|client[_-]?secret|secret|token|password|passwd|pwd|credential|authorization|auth)[A-Za-z0-9_-]*["']?\s*[:=]\s*)(?:"((?:\\.|[^"\\\r\n])*)(?:"|$)|'((?:\\.|[^'\\\r\n])*)(?:'|$)|([^\s"',;}{]+))/gi;
 
 /** Credentials embedded in a URL: scheme://user:password@host */
 const URL_CREDENTIAL_RULE = /(\b[a-z][a-z0-9+.-]*:\/\/[^\s/:@]+:)([^\s/@]+)(@)/gi;
 
 /** True when a value must stay visible (reference, placeholder, or too short). */
 function keepValue(value: string): boolean {
-  return value.length < MIN_SECRET_LENGTH || REFERENCE_VALUE.test(value) || value.startsWith("[REDACTED:");
+  return value.length < MIN_SECRET_LENGTH || REFERENCE_VALUE.test(value) || value === "[REDACTED]" || value.startsWith("[REDACTED:");
 }
 
 /**
@@ -80,11 +82,23 @@ export function redactEvidence(text: string): string {
   out = out.replace(AUTH_SCHEME_RULE, (match: string, scheme: string, space: string, secret: string) =>
     keepValue(secret) ? match : `${scheme}${space}${placeholder(secret)}`
   );
-  out = out.replace(ASSIGNMENT_RULE, (match: string, prefix: string, quote: string, value: string) =>
-    keepValue(value) ? match : `${prefix}${quote}${placeholder(value)}${quote}`
-  );
+  out = out.replace(ASSIGNMENT_RULE, (match: string, prefix: string, double: string | undefined, single: string | undefined, bare: string | undefined) => {
+    const value = double ?? single ?? bare ?? "";
+    const quote = double !== undefined ? '"' : single !== undefined ? "'" : "";
+    return keepValue(value) ? match : `${prefix}${quote}${placeholder(value)}${quote}`;
+  });
   out = out.replace(URL_CREDENTIAL_RULE, (match: string, prefix: string, secret: string, at: string) =>
     keepValue(secret) ? match : `${prefix}${placeholder(secret)}${at}`
   );
   return out;
+}
+
+/** Copy JSON-shaped report data, masking string values on every report surface. */
+export function redactReport<T>(value: T): T {
+  if (typeof value === "string") return redactEvidence(value) as T;
+  if (Array.isArray(value)) return value.map(item => redactReport(item)) as T;
+  if (value !== null && typeof value === "object") {
+    return Object.fromEntries(Object.entries(value).map(([key, item]) => [key, redactReport(item)])) as T;
+  }
+  return value;
 }

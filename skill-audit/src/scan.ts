@@ -23,7 +23,7 @@ import { validateSkillSpec } from "./spec.js";
 import { scanDependenciesDetailed, dependencyMaterialInScope } from "./deps.js";
 import { observeProcessExec, parseContextContract, evaluatePreflight, PreflightDecision, ObservedCapability } from "./context.js";
 import { findingFingerprint, loadSuppressions, applySuppressions } from "./suppress.js";
-import { redactEvidence } from "./redact.js";
+import { redactReport } from "./redact.js";
 import { analyzeTypeScript } from "./ast.js";
 import { analyzeShell } from "./shell.js";
 import { analyzePython } from "./python.js";
@@ -424,6 +424,7 @@ export interface ScanOptions {
   /**
    * Dependency analysis is not part of this invocation's contract (preflight,
    * mcp-diff, or another focused mode). Suppresses a coverage gap for deps.
+   * An explicit requiredAnalyzers entry for dependencies takes precedence.
    */
   depsOutOfScope?: boolean;
   /** Allow network-dependent routes (OSV API). Default false: local scanners only. */
@@ -717,10 +718,11 @@ export function scanSkill(skillPath: string, skillName: string, options: ScanOpt
       diagnostics.push({ source: "dependencies", message: `analyzer threw: ${String(e)}` });
     }
   } else {
-    if (depMaterial.length > 0 && !options.depsOutOfScope) {
+    const outOfScope = options.depsOutOfScope && !required.has("dependencies");
+    if (depMaterial.length > 0 && !outOfScope) {
       depGapReason = "dependency scanning disabled for this run (--no-deps)";
     }
-    analyzerRuns.push({ analyzer: "dependencies", status: "skipped", detail: options.depsOutOfScope ? "dependency analysis not part of this mode" : "deps disabled for this run", findings: 0, durationMs: 0 });
+    analyzerRuns.push({ analyzer: "dependencies", status: "skipped", detail: outOfScope ? "dependency analysis not part of this mode" : "deps disabled for this run", findings: 0, durationMs: 0, filesInScope: outOfScope ? 0 : depMaterial.length });
   }
 
   // ---- Analyzer: TypeScript/JavaScript AST (Phase 5, slice 1) ----
@@ -951,10 +953,6 @@ export function scanSkill(skillPath: string, skillName: string, options: ScanOpt
     // Findings may already carry a relative path (analyzer-observed capabilities).
     return file.replace(/\\/g, "/");
   };
-  const redactFinding = (f: Finding): Finding => ({
-    ...f,
-    ...(f.evidence !== undefined ? { evidence: redactEvidence(f.evidence) } : {}),
-  });
   const sourceDigestFor = (file: string): string => {
     if (!snapshot) return "";
     const rel = relativePathFor(file);
@@ -965,7 +963,7 @@ export function scanSkill(skillPath: string, skillName: string, options: ScanOpt
   };
   const fingerprintGroup = (group: Finding[], analyzer: string): Finding[] =>
     group.map(raw => {
-      const f = redactFinding(raw);
+      const f = redactReport(raw);
       return {
         ...f,
         fingerprint: findingFingerprint({
@@ -1084,7 +1082,7 @@ export function scanSkill(skillPath: string, skillName: string, options: ScanOpt
 
   // Optional coverage is stated, not inferred. A skipped dependency route with
   // manifests in scope is a real gap even though it does not change scanStatus
-  // (dependency tooling is environment-dependent and never required).
+  // (dependency tooling is environment-dependent and optional by default).
   const coverageGaps: CoverageGap[] = [];
   if (depGapReason && depMaterial.length > 0) {
     coverageGaps.push({ analyzer: "dependencies", reason: depGapReason, filesInScope: depMaterial });
@@ -1102,9 +1100,7 @@ export function scanSkill(skillPath: string, skillName: string, options: ScanOpt
       remote: options.remoteProvenance,
     },
     findings,
-    // Capabilities and preflight violations quote source lines too; redact them
-    // at the same seam so no report surface carries a live credential.
-    capabilities: capabilities.map(c => ({ ...c, evidence: redactEvidence(c.evidence) })),
+    capabilities,
     analyzerRuns,
     diagnostics,
     exclusions: snapshot?.exclusions ?? [],
@@ -1112,18 +1108,13 @@ export function scanSkill(skillPath: string, skillName: string, options: ScanOpt
     coverageGaps,
     decision,
     suppressedCount,
-    preflight: preflight
-      ? {
-          ...preflight,
-          violations: preflight.violations.map(v => ({ ...v, evidence: redactEvidence(v.evidence ?? "") })),
-        }
-      : undefined,
+    preflight,
     riskScore,
   };
   } finally {
     materializedCleanup?.();
   }
-  return report;
+  return redactReport(report);
 }
 
 /**
@@ -1186,7 +1177,7 @@ export function withExtraFindings(
     return file.replace(/\\/g, "/");
   };
   const fingerprinted = extraFindings.map(raw => {
-    const f = { ...raw, ...(raw.evidence !== undefined ? { evidence: redactEvidence(raw.evidence) } : {}) };
+    const f = redactReport(raw);
     return {
       ...f,
       fingerprint: findingFingerprint({
@@ -1242,7 +1233,7 @@ export function withExtraFindings(
     durationMs: opts.durationMs ?? 0,
   }];
 
-  return { ...report, findings, suppressedCount, analyzerRuns, decision, riskScore };
+  return redactReport({ ...report, findings, suppressedCount, analyzerRuns, decision, riskScore });
 }
 
 /**

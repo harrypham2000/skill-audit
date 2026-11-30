@@ -28,7 +28,9 @@ function tryBuildSnapshot(path: string, limits: Partial<import("./scan.js").Scan
     return undefined;
   }
 }
-import { readFileSync, writeFileSync, existsSync } from "fs";
+import { readFileSync, existsSync } from "fs";
+import { writeReport } from "./report-output.js";
+import { redactReport } from "./redact.js";
 import { fileURLToPath } from "url";
 import { basename, dirname, join } from "path";
 import { Finding, GroupedAuditResult } from "./types.js";
@@ -534,7 +536,7 @@ if (mode === "scan") {
           : "skipped",
         analyzerDetail: result.detail,
       });
-      reports[i].semantic = {
+      reports[i].semantic = redactReport({
         requested: result.requested,
         available: result.available,
         status: result.status,
@@ -543,7 +545,7 @@ if (mode === "scan") {
         promptVersion: result.promptVersion,
         disclosure: result.disclosure,
         detail: result.detail,
-      };
+      });
     }
   }
 
@@ -558,7 +560,7 @@ if (mode === "scan") {
   );
 
   if (options.output) {
-    writeFileSync(options.output, JSON.stringify({
+    writeReport(options.output, JSON.stringify({
       generated: new Date().toISOString(),
       mode: "scan",
       schemaVersion: "1",
@@ -608,7 +610,7 @@ if (mode === "scan") {
   }
 
   if (options.sarif) {
-    writeFileSync(options.sarif, JSON.stringify(toSarif(reports), null, 2));
+    writeReport(options.sarif, JSON.stringify(toSarif(reports), null, 2));
     if (!options.quiet && !options.json && !options.output) console.log(`\n📄 SARIF report saved to: ${options.sarif}`);
   }
 
@@ -747,6 +749,7 @@ interface ReportOptions {
 
 function reportGroupedResults(results: GroupedAuditResult[], options: ReportOptions): import("./scan.js").PolicyDecision {
   const { json, output, verbose, threshold, mode, features } = options;
+  results = redactReport(results);
 
   // The shared severity policy (not the score) decides the exit; the renderer
   // only reports it, so every output format produces the same exit behavior.
@@ -771,7 +774,7 @@ function reportGroupedResults(results: GroupedAuditResult[], options: ReportOpti
       },
       results
     };
-    writeFileSync(output, JSON.stringify(report, null, 2));
+    writeReport(output, JSON.stringify(report, null, 2));
     console.log(`\n📄 Report saved to: ${output}`);
     return policy;
   }
