@@ -717,10 +717,22 @@ export function scanSkill(skillPath: string, skillName: string, options: ScanOpt
       diagnostics.push({ source: "dependencies", message: `analyzer threw: ${String(e)}` });
     }
   } else {
-    if (depMaterial.length > 0 && !options.depsOutOfScope) {
-      depGapReason = "dependency scanning disabled for this run (--no-deps)";
+    const dependenciesRequired = required.has("dependencies");
+    if (depMaterial.length > 0 && (!options.depsOutOfScope || dependenciesRequired)) {
+      depGapReason = options.depsOutOfScope
+        ? "dependency analysis is out of scope for this mode but is required"
+        : "dependency scanning disabled for this run (--no-deps)";
     }
-    analyzerRuns.push({ analyzer: "dependencies", status: "skipped", detail: options.depsOutOfScope ? "dependency analysis not part of this mode" : "deps disabled for this run", findings: 0, durationMs: 0 });
+    analyzerRuns.push({
+      analyzer: "dependencies",
+      status: "skipped",
+      detail: options.depsOutOfScope ? "dependency analysis not part of this mode" : "deps disabled for this run",
+      findings: 0,
+      durationMs: 0,
+      // The required-analyzer gate reads filesInScope. Omitting it here let a
+      // required dependency check pass when deps were explicitly disabled.
+      filesInScope: depMaterial.length,
+    });
   }
 
   // ---- Analyzer: TypeScript/JavaScript AST (Phase 5, slice 1) ----
@@ -954,6 +966,9 @@ export function scanSkill(skillPath: string, skillName: string, options: ScanOpt
   const redactFinding = (f: Finding): Finding => ({
     ...f,
     ...(f.evidence !== undefined ? { evidence: redactEvidence(f.evidence) } : {}),
+    // Semantic findings put model reasoning in `recommendation`; it can quote
+    // the source excerpt, so it goes through the same seam as evidence.
+    ...(f.recommendation !== undefined ? { recommendation: redactEvidence(f.recommendation) } : {}),
   });
   const sourceDigestFor = (file: string): string => {
     if (!snapshot) return "";
@@ -1186,7 +1201,11 @@ export function withExtraFindings(
     return file.replace(/\\/g, "/");
   };
   const fingerprinted = extraFindings.map(raw => {
-    const f = { ...raw, ...(raw.evidence !== undefined ? { evidence: redactEvidence(raw.evidence) } : {}) };
+    const f = {
+      ...raw,
+      ...(raw.evidence !== undefined ? { evidence: redactEvidence(raw.evidence) } : {}),
+      ...(raw.recommendation !== undefined ? { recommendation: redactEvidence(raw.recommendation) } : {}),
+    };
     return {
       ...f,
       fingerprint: findingFingerprint({

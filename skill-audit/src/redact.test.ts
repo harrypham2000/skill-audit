@@ -61,3 +61,75 @@ describe("redactEvidence", () => {
     expect(out).toMatch(/\[REDACTED:[0-9a-f]{8}\]/);
   });
 });
+
+describe("redactEvidence password and prefixed-key forms", () => {
+  const SECRET = "hunter2hunter2";
+
+  it("redacts a quoted JSON property name", () => {
+    const out = redactEvidence(`{"db_password": "${SECRET}"}`);
+    expect(out).not.toContain(SECRET);
+    expect(out).toContain("db_password");
+    expect(out).toMatch(/\[REDACTED:[0-9a-f]{8}\]/);
+  });
+
+  it("redacts underscore-prefixed environment variables", () => {
+    for (const input of [
+      `DATABASE_PASSWORD=${SECRET}`,
+      `MYSQL_ROOT_PASSWORD = ${SECRET}`,
+      `POSTGRES_PASSWORD="${SECRET}"`,
+      `db.password: ${SECRET}`,
+    ]) {
+      const out = redactEvidence(input);
+      expect(out).not.toContain(SECRET);
+      expect(out).toContain("[REDACTED:");
+    }
+  });
+
+  it("redacts quoted values that contain spaces", () => {
+    const out = redactEvidence(`"password": "hunter2 hunter2"`);
+    expect(out).not.toContain("hunter2 hunter2");
+    expect(out).toContain("[REDACTED:");
+  });
+
+  it("redacts access and refresh token key names", () => {
+    for (const key of ["access_token", "refresh_token", "client_secret", "private_key", "api_key"]) {
+      const out = redactEvidence(`"${key}": "${SECRET}"`);
+      expect(out).not.toContain(SECRET);
+      expect(out).toContain("[REDACTED:");
+    }
+  });
+
+  it("keeps references, short values, and non-secret keys readable", () => {
+    for (const input of [
+      `"password": "$DB_PASSWORD"`,
+      `DATABASE_PASSWORD=\${DB_PASSWORD}`,
+      `password: process.env.PASSWORD`,
+      `"password": "abc"`,
+      `"author": "${SECRET}"`,
+      `"tokenizer": "${SECRET}"`,
+      `timeout: 30000`,
+    ]) {
+      expect(redactEvidence(input)).toBe(input);
+    }
+  });
+
+  it("is idempotent for the new forms", () => {
+    const once = redactEvidence(`"db_password": "${SECRET}"`);
+    expect(redactEvidence(once)).toBe(once);
+  });
+
+  it("gives distinct secrets distinct placeholders for the new forms", () => {
+    const a = redactEvidence(`DATABASE_PASSWORD=${SECRET}`);
+    const b = redactEvidence(`DATABASE_PASSWORD=anotherSecret99`);
+    expect(a).not.toBe(b);
+  });
+});
+
+describe("redactEvidence quoted values with escapes", () => {
+  it("redacts a quoted password containing an escaped quote", () => {
+    const out = redactEvidence('"password": "hunter2\\"tail"');
+    expect(out).not.toContain("hunter2");
+    expect(out).not.toContain("tail");
+    expect(out).toContain("[REDACTED:");
+  });
+});

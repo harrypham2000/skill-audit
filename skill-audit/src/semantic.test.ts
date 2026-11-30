@@ -100,6 +100,24 @@ describe("runSemanticAnalysis status machine", () => {
 });
 
 describe("withExtraFindings policy integration", () => {
+  it("redacts credentials in semantic recommendations", () => {
+    const root = mkdtempSync(join(tmpdir(), "skill-audit-sem-redact-"));
+    roots.push(root);
+    const dir = join(root, "sem-skill");
+    mkdirSync(dir, { recursive: true });
+    writeFileSync(join(dir, "SKILL.md"), "---\nname: sem-skill\ndescription: x\n---\n\n# Sem\n");
+
+    const report = scanSkill(dir, "sem-skill");
+    const merged = withExtraFindings(report, [{
+      id: "SEM-001", category: "ENV", asi: "ASI01", severity: "high",
+      file: "SKILL.md", message: "injection", evidence: "evy",
+      recommendation: 'The source line was db_password: "hunter2hunter2".',
+    }], "semantic", { durationMs: 5 });
+    const finding = merged.findings.find(f => f.id === "SEM-001")!;
+    expect(finding.recommendation).not.toContain("hunter2hunter2");
+    expect(finding.recommendation).toContain("[REDACTED:");
+  });
+
   it("semantic findings add risk but never clear exit-2 gates", () => {
     const root = mkdtempSync(join(tmpdir(), "skill-audit-sem-"));
     roots.push(root);

@@ -552,6 +552,9 @@ describe("dependency coverage", () => {
     "SKILL.md": `---\nname: dep-skill\ndescription: Skill with dependencies.\n---\n\n# Dep\n`,
     "package.json": JSON.stringify({ name: "dep-skill", version: "1.0.0", dependencies: { lodash: "4.17.15" } }),
   };
+  const REQUIRED_WITH_DEPS = [
+    "spec", "security-patterns", "ast-typescript", "shell-structural", "python-ast", "dependencies",
+  ];
 
   it("reports a coverage gap when manifests are in scope but no route ran", () => {
     const dir = makeSkill(DEP_SKILL, "dep-skill");
@@ -609,10 +612,57 @@ describe("dependency coverage", () => {
     const report = scanSkill(dir, "dep-skill", {
       deps: true,
       dependencyScannerAvailable: () => false,
-      requiredAnalyzers: ["spec", "security-patterns", "ast-typescript", "shell-structural", "python-ast", "dependencies"],
+      requiredAnalyzers: REQUIRED_WITH_DEPS,
     });
     expect(report.scanStatus).toBe("partial");
     expect(report.decision.exitCode).toBe(2);
+  });
+
+  it("fails closed when a required dependency check is explicitly disabled", () => {
+    // The disabled branch must record filesInScope; otherwise the required
+    // analyzer gate sees a skipped run with no material and lets it pass.
+    const dir = makeSkill(DEP_SKILL, "dep-skill");
+    const report = scanSkill(dir, "dep-skill", {
+      deps: false,
+      requiredAnalyzers: REQUIRED_WITH_DEPS,
+    });
+    expect(report.scanStatus).toBe("partial");
+    expect(report.decision.exitCode).toBe(2);
+    const run = report.analyzerRuns.find(a => a.analyzer === "dependencies")!;
+    expect(run.status).toBe("skipped");
+    expect(run.filesInScope).toBe(1);
+    expect(report.coverageGaps.some(g => g.analyzer === "dependencies")).toBe(true);
+  });
+
+  it("keeps a disabled optional dependency check advisory", () => {
+    const dir = makeSkill(DEP_SKILL, "dep-skill");
+    const report = scanSkill(dir, "dep-skill", { deps: false });
+    expect(report.decision.exitCode).toBe(0);
+    expect(report.coverageGaps.some(g => g.analyzer === "dependencies")).toBe(true);
+    expect(report.analyzerRuns.find(a => a.analyzer === "dependencies")!.filesInScope).toBe(1);
+  });
+
+  it("fails closed when a required dependency check is marked out of scope", () => {
+    // An explicit requirement overrides the mode's default out-of-scope flag.
+    const dir = makeSkill(DEP_SKILL, "dep-skill");
+    const report = scanSkill(dir, "dep-skill", {
+      deps: false,
+      depsOutOfScope: true,
+      requiredAnalyzers: REQUIRED_WITH_DEPS,
+    });
+    expect(report.scanStatus).toBe("partial");
+    expect(report.decision.exitCode).toBe(2);
+    expect(report.coverageGaps.some(g => g.analyzer === "dependencies")).toBe(true);
+  });
+
+  it("does not fail a required dependency check when nothing is in scope", () => {
+    const dir = makeSkill(CLEAN_SKILL, "clean-skill");
+    const report = scanSkill(dir, "clean-skill", {
+      deps: false,
+      requiredAnalyzers: REQUIRED_WITH_DEPS,
+    });
+    expect(report.decision.exitCode).toBe(0);
+    expect(report.coverageGaps).toEqual([]);
   });
 });
 
@@ -651,6 +701,30 @@ describe("config and env scanning in machine-readable reports", () => {
     // not reintroduce the value through properties.evidence.
     const sarif = JSON.stringify(toSarif([report]));
     expect(sarif).not.toContain(AWS_KEY);
+    expect(sarif).toContain("[REDACTED:");
+  });
+
+  it("redacts quoted and prefixed password forms in JSON and SARIF", () => {
+    const password = "hunter2hunter2";
+    const token = "sk-test000000000000000000000000000000000000";
+    const dir = makeSkill({
+      ...CLEAN_SKILL,
+      "config.json": `{"password":"${password}","api_key":"${token}"}\n`,
+      ".env": `DATABASE_PASSWORD=${password} AWS_ACCESS_KEY_ID=${AWS_KEY}\n`,
+    }, "password-skill");
+    const report = scanSkill(dir, "password-skill");
+
+    // The token-bearing lines are captured as findings, so their evidence
+    // includes the password. Both values must be gone from every renderer.
+    expect(report.findings.length).toBeGreaterThan(0);
+    const json = JSON.stringify(report);
+    expect(json).not.toContain(password);
+    expect(json).not.toContain(token);
+    expect(json).toContain("[REDACTED:");
+
+    const sarif = JSON.stringify(toSarif([report]));
+    expect(sarif).not.toContain(password);
+    expect(sarif).not.toContain(token);
     expect(sarif).toContain("[REDACTED:");
   });
 
