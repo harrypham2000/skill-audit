@@ -50,14 +50,21 @@ const TOKEN_RULES: RegExp[] = [
 /** `Authorization: Bearer <token>` — keep the scheme, redact the credential. */
 const AUTH_SCHEME_RULE = /\b(Bearer|Basic)(\s+)([A-Za-z0-9._~+/=-]{16,})/g;
 
+/** Credential words must end the key; `author` and `tokenizer` are not keys. */
+const SECRET_KEY_WORD =
+  "(?:api[_-]?keys?|access[_-]?keys?|secret[_-]?keys?|private[_-]?keys?|client[_-]?secrets?|access[_-]?tokens?|refresh[_-]?tokens?|passwords?|passwd|passphrases?|pwd|secrets?|tokens?|credentials?|authorization|auth)";
+
 /**
  * `key = "value"` / `token: value` assignments where the value looks like a
  * credential rather than a variable reference or prose.
+ * Prefixes may be dotted, underscored, hyphenated or camelCase.
  * Accept end-of-evidence instead of a closing quote because analyzers may
  * truncate a matched source line in the middle of a credential.
  */
-const ASSIGNMENT_RULE =
-  /(\b(?:[A-Za-z0-9]+[_-])*(?:api[_-]?key|apikey|access[_-]?key|secret[_-]?key|client[_-]?secret|secret|token|password|passwd|pwd|credential|authorization|auth)[A-Za-z0-9_-]*["']?\s*[:=]\s*)(?:"((?:\\.|[^"\\\r\n])*)(?:"|$)|'((?:\\.|[^'\\\r\n])*)(?:'|$)|([^\s"',;}{]+))/gi;
+const ASSIGNMENT_RULE = new RegExp(
+  String.raw`(\b[A-Za-z0-9_.-]*${SECRET_KEY_WORD}["']?\s*(?::=|[:=])\s*)(?:"((?:\\.|[^"\\\r\n])*)(?:"|$)|'((?:\\.|[^'\\\r\n])*)(?:'|$)|([^\s"',;}{]+))`,
+  "gi"
+);
 
 /** Credentials embedded in a URL: scheme://user:password@host */
 const URL_CREDENTIAL_RULE = /(\b[a-z][a-z0-9+.-]*:\/\/[^\s/:@]+:)([^\s/@]+)(@)/gi;

@@ -46,7 +46,7 @@ Dependency scanning uses **one authoritative route per run**, in fixed precedenc
 - `coverageGaps` lists every analyzer that had material in scope but did not cover it, with the reason and the files involved. A `package.json` with declared dependencies and no available scanner produces a gap naming that file.
 - `scanStatus: "complete"` means required inspection completed. It is not a claim that optional analyzers ran — read `coverageGaps` (empty means everything applicable ran) before treating a report as full coverage.
 - The terminal summary appends `N coverage gap(s): dependencies`, and `-v` prints the reason and files.
-- Callers that must not accept a dependency gap can pass `requiredAnalyzers: [..., "dependencies"]`; a skipped dependency run with manifests in scope then becomes insufficient inspection (exit `2`).
+- Callers that must not accept a dependency gap can pass `requiredAnalyzers: [..., "dependencies"]`; a skipped dependency run with manifests in scope then becomes insufficient inspection (exit `2`). This includes an explicitly disabled check (`deps: false`). An explicit requirement takes precedence over `depsOutOfScope`; without dependency material, there is no dependency gap to block. The CLI's `--no-deps` remains optional and nonblocking by default.
 
 An empty `package.json` (no dependency fields) and an empty `requirements.txt` are not material, so they never produce a permanent gap.
 
@@ -155,13 +155,17 @@ Governance rules: a substantive `reason` is mandatory (files without one are rej
 
 ### Secret redaction in reports
 
-Reports are meant to be shared — with a reviewer, a client, or a CI artifact — so evidence never carries a live credential. Secret values in finding, capability, and preflight evidence are replaced with a value-derived placeholder:
+Reports may be shared with a reviewer, a client, or a CI artifact. Recognized credential values are masked across canonical report string values, including finding messages, evidence, recommendations, diagnostics and preflight details:
 
 ```text
 export API_KEY="sk-live-…"     ->     export API_KEY="[REDACTED:afaf100c]"
 ```
 
 The placeholder is a short digest of the secret, not a constant. Two consequences matter: a replaced credential stays distinguishable from the original (so a version comparison reports a change rather than "unchanged"), and the same secret keeps the same placeholder across runs. Variable references (`$API_TOKEN`, `process.env.X`, `env.X`), short values, and non-secret assignments are left readable. Redaction applies to JSON, SARIF, and terminal output because it happens at report assembly, not at each renderer.
+
+Assignment keys can be quoted or prefixed (`DATABASE_PASSWORD`, `db.password`, `dbPassword`, `clientSecret`), and recognized names include `private_key`, `passphrase`, `access_token` and `refresh_token`. Assignments using `:`, `=` or `:=`, quoted spaces, escaped quotes and quoted values cut off by evidence truncation are supported. The credential word must end the key: ordinary `author`, `tokenizer`, `password_hash` and `token_type` values are not masked merely because of their names; known token shapes in those values are still masked.
+
+**Masking is best-effort, not a guarantee or anonymization.** Unrecognized formats, short or unlabeled values, personal data and identifying paths may remain. Treat reports as sensitive until reviewed, and follow the [report privacy and file-permission limitations](#privacy-limitations) before sharing them.
 
 ## Consuming canonical scan reports from another tool
 

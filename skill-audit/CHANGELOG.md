@@ -6,6 +6,7 @@ All notable changes to `@hungpg/skill-audit` are documented here.
 
 ### Added
 
+- Credential assignment masking recognizes quoted/prefixed keys, including `private_key`, `passphrase`, `dbPassword`, access/refresh tokens and `:=` assignments. Quoted spaces, escaped quotes and truncated quoted evidence remain supported. Ordinary `author`, `tokenizer`, `password_hash` and `token_type` fields are no longer masked merely by their names. Masking remains best-effort; reports still require privacy review.
 - `.env` files (`.env`, `.env.local`, `production.env`, and similar variants) and common config formats (`.json`, `.jsonc`, `.toml`, `.ini`, `.cfg`, `.conf`, `.properties`, `.xml`, `.txt`) are now scanned. They use the credential-focused rule set only — credential leaks, exfiltration, shell execution, secret formats, and credential-shaped PII — because config values are data, not agent instructions, and numeric PII rules would match ordinary lockfile versions and hashes. A config file over 2 MiB is reported as `SCAN-ERR-04` and makes the security analyzer `partial` instead of being skipped silently.
 - Reports now carry `coverageGaps`: analyzers that had material in scope but did not cover it. A dependency scan skipped for lack of a scanner (or because of `--no-deps`) while manifests are present is stated explicitly instead of being readable as full coverage.
 - Finding and capability evidence is redacted at report assembly. Secret values become a value-derived `[REDACTED:xxxxxxxx]` placeholder in JSON, SARIF, and terminal output; variable references such as `$TOKEN` or `process.env.X` stay readable.
@@ -14,7 +15,7 @@ All notable changes to `@hungpg/skill-audit` are documented here.
 
 - Finding fingerprints now digest analyzer, rule id, skill-root-relative path, source digest, redacted evidence, and location. The scanner version and absolute checkout path are excluded, so a patch release or a different checkout directory no longer invalidates every suppression. **Existing suppression baselines must be regenerated once.**
 - `scanStatus` continues to describe required inspection; optional coverage is reported in `coverageGaps` rather than folded into the status.
-- `requiredAnalyzers: ["dependencies"]` now actually gates: a skipped dependency run with manifests in scope is insufficient inspection.
+- `requiredAnalyzers: ["dependencies"]` now actually gates: a skipped dependency run with manifests in scope is insufficient inspection, including `deps: false` and contradictory `depsOutOfScope` declarations. Optional dependency scanning remains nonblocking, and no dependency material means no dependency gap.
 - `location.file` no longer points at the throwaway materialization directory.
 
 ## [0.10.1] - 2026-09-28

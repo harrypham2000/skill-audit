@@ -28,6 +28,11 @@ describe("redactEvidence", () => {
       "const k = process.env.OPENAI_API_KEY",
       "token = env.GITHUB_TOKEN",
       'password = "abc"',
+      '"passphrase": "$REVIEW_PASSPHRASE"',
+      "private_key = process.env.REVIEW_KEY",
+      '"password": "abc", "author": "SyntheticAuthorName42"',
+      '"password_hash": "SyntheticHashValue42"',
+      '"token_type": "SyntheticTokenType42"',
       "timeout: 30000",
       "This skill helps review releases.",
     ]) {
@@ -38,6 +43,25 @@ describe("redactEvidence", () => {
   it("is idempotent so a re-rendered report does not hash a placeholder", () => {
     const once = redactEvidence('API_KEY="sk-abcdefghijklmnopqrstuvwxyz0123456789"');
     expect(redactEvidence(once)).toBe(once);
+  });
+
+  it("masks the additional credential key vocabulary without changing its context", () => {
+    const canary = "SyntheticKeyVocabulary42";
+    for (const key of ["private_key", "private-key", "passphrase", "passphrases", "dbPassword", "clientSecret", "db.password", "access_token", "refresh_token", "credentials", "api_keys"]) {
+      const input = JSON.stringify(Object.fromEntries([[key, canary]]));
+      const out = redactEvidence(input);
+      expect(out).not.toContain(canary);
+      expect(out).toContain(key);
+      expect(redactEvidence(out)).toBe(out);
+    }
+  });
+
+  it("masks an escaped quote without leaking the remaining credential", () => {
+    const canary = 'SyntheticEscaped"Tail42';
+    const out = redactEvidence(JSON.stringify(Object.fromEntries([["password", canary]])));
+    expect(out).not.toContain("SyntheticEscaped");
+    expect(out).not.toContain("Tail42");
+    expect(out).toMatch(/\[REDACTED:[0-9a-f]{8}\]/);
   });
 
   it("gives distinct secrets distinct placeholders", () => {
