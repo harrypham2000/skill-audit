@@ -2,7 +2,7 @@
 
 All notable changes to `@hungpg/skill-audit` are documented here.
 
-## [Unreleased]
+## [0.11.0] - 2026-12-17
 
 ### Added
 
