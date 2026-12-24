@@ -73,13 +73,19 @@ jobs:
         uses: actions/setup-node@48b55a011bda9f5d6aeb4c2d9c7362e8dae4041e  # v6.4.0
         with:
           node-version: '24'
-          registry-url: 'https://registry.npmjs.org'
-          cache: 'npm'
-          cache-dependency-path: skill-audit/package-lock.json
+          # No registry-url: it makes setup-node write an .npmrc containing
+          # `_authToken=${NODE_AUTH_TOKEN}`, which pre-empts OIDC and fails
+          # with a confusing auth error. Trusted publishing reads the registry
+          # from the default npm config.
+          # No npm cache in a release build: a poisoned or stale cache can
+          # change what gets installed while this job holds the publish identity.
+          package-manager-cache: false
 
       - name: Install dependencies
         working-directory: ./skill-audit
-        run: npm ci
+        # --ignore-scripts: no dependency lifecycle script runs in the job that
+        # holds id-token: write. Tests and verify:pack do not need them.
+        run: npm ci --ignore-scripts
 
       - name: Check npm supports trusted publishing
         working-directory: ./skill-audit
@@ -96,6 +102,24 @@ jobs:
             echo "::error::npm $NPM_VERSION is older than 11.5.1, which trusted publishing requires."
             exit 1
           fi
+
+      - name: Assert the OIDC path is not pre-empted
+        working-directory: ./skill-audit
+        run: |
+          # A leftover .npmrc or NODE_AUTH_TOKEN makes npm authenticate with a
+          # token instead of the OIDC exchange. `npm config get` deliberately
+          # hides protected keys, so inspect the config files npm would read.
+          if [ -n "${NODE_AUTH_TOKEN:-}" ]; then
+            echo "::error::NODE_AUTH_TOKEN is set in the publish environment; remove it so trusted publishing is used."
+            exit 1
+          fi
+          for f in "${NPM_CONFIG_USERCONFIG:-$HOME/.npmrc}" "$PWD/.npmrc" "$PWD/../.npmrc"; do
+            if [ -f "$f" ] && grep -qE '_authToken|_auth[[:space:]]*=' "$f"; then
+              echo "::error::$f configures a registry token; trusted publishing must be the only path."
+              exit 1
+            fi
+          done
+          echo "no token auth configured; publish will use OIDC"
 
       - name: Tests
         working-directory: ./skill-audit
@@ -115,4 +139,10 @@ jobs:
 
       - name: Publish from the verified tag
         working-directory: ./skill-audit
-        run: npm publish "$RUNNER_TEMP/skill-audit-verified.tgz" --access public --ignore-scripts
+        run: |
+          # --provenance makes npm require an OIDC identity: without one the
+          # publish fails instead of silently succeeding through some other
+          # auth path. --ignore-scripts keeps lifecycle code out of the step
+          # that holds the publish identity.
+          npm publish "$RUNNER_TEMP/skill-audit-verified.tgz" \
+            --access public --provenance --ignore-scripts
