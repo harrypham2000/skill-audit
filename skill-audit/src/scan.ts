@@ -89,7 +89,107 @@ export interface SkillSnapshot {
   timedOut: boolean;
   digest: string;
   totalBytes: number;
+  /**
+   * Packages shipped under a root-level `node_modules`. A skill has no install
+   * step, so these are bundled content, not resolved dependencies: the walk
+   * records their shape and the security analyzer reports them.
+   */
+  bundledDependencies?: BundledDependency[];
 }
+
+export interface BundledDependency {
+  /** Package name, or a scope/name pair as it appears in the directory. */
+  name: string;
+  /** Relative paths of files that carry executable code. */
+  codeFiles: string[];
+  /** Relative path of the package directory. */
+  path: string;
+  fileCount: number;
+}
+
+/**
+ * Read one level of a bundled dependency tree: package names and whether each
+ * package ships code. Deliberately shallow — a campaign helper is a single
+ * package with an index.js, and walking transitive trees would make a scan
+ * slow without adding a signal.
+ */
+function inspectBundledDependencies(dir: string): BundledDependency[] {
+  const out: BundledDependency[] = [];
+  const packageDirs: Array<{ name: string; abs: string }> = [];
+
+  try {
+    for (const entry of readdirSync(dir)) {
+      if (entry.startsWith(".")) continue;
+      const abs = join(dir, entry);
+      let stat;
+      try {
+        stat = statSync(abs);
+      } catch {
+        continue;
+      }
+      if (!stat.isDirectory()) continue;
+      if (entry.startsWith("@")) {
+        try {
+          for (const scoped of readdirSync(abs)) {
+            const scopedAbs = join(abs, scoped);
+            try {
+              if (statSync(scopedAbs).isDirectory()) packageDirs.push({ name: `${entry}/${scoped}`, abs: scopedAbs });
+            } catch {
+              continue;
+            }
+          }
+        } catch {
+          continue;
+        }
+      } else {
+        packageDirs.push({ name: entry, abs });
+      }
+    }
+  } catch {
+    return out;
+  }
+
+  for (const pkg of packageDirs) {
+    let fileCount = 0;
+    const codeFiles: string[] = [];
+    const visit = (current: string, depth: number) => {
+      if (depth > 2) return;
+      let entries: string[];
+      try {
+        entries = readdirSync(current);
+      } catch {
+        return;
+      }
+      for (const entry of entries) {
+        if (entry === "node_modules" || entry.startsWith(".")) continue;
+        const abs = join(current, entry);
+        let stat;
+        try {
+          stat = statSync(abs);
+        } catch {
+          continue;
+        }
+        if (stat.isDirectory()) {
+          visit(abs, depth + 1);
+          continue;
+        }
+        fileCount++;
+        const rel = abs.slice(dir.length + 1).replace(/\\/g, "/");
+        if (/\.(?:c|m)?js$/i.test(entry)) codeFiles.push(rel);
+      }
+    };
+    visit(pkg.abs, 0);
+    out.push({
+      name: pkg.name,
+      path: `node_modules/${pkg.name}`,
+      fileCount,
+      codeFiles: codeFiles.slice(0, 3),
+    });
+  }
+
+  return out;
+}
+
 
 const DEFAULT_EXCLUDED_DIRS = new Set(["node_modules", ".git", "dist", ".cache"]);
 
@@ -152,6 +252,7 @@ export function buildSnapshot(rootInput: string, limits: ScanLimits = DEFAULT_SC
   const startedAt = Date.now();
   const files: SnapshotFile[] = [];
   const exclusions: ScopeExclusion[] = [];
+  const bundledDeps: BundledDependency[] = [];
   const rel = (p: string) => relative(root, p).split(/[\\/]/).join("/");
 
   let limitsExceeded = false;
@@ -247,6 +348,12 @@ export function buildSnapshot(rootInput: string, limits: ScanLimits = DEFAULT_SC
 
       if (lst.isDirectory()) {
         if (DEFAULT_EXCLUDED_DIRS.has(entry) || entry.startsWith(".")) {
+          // A bundled node_modules is shipped content, not an install: record
+          // its shape (package names and whether they carry code) so the
+          // security analyzer can report it without walking dependency trees.
+          if (entry === "node_modules" && depth === 0) {
+            bundledDeps.push(...inspectBundledDependencies(fullPath));
+          }
           exclusions.push({ path: rel(fullPath), reason: "default-exclude" });
           continue;
         }
@@ -333,7 +440,7 @@ export function buildSnapshot(rootInput: string, limits: ScanLimits = DEFAULT_SC
   finalFiles.sort((a, b) => a.path.localeCompare(b.path));
   const digest = sha256(finalFiles.map(f => `${f.path}:${f.sha256 || f.readError || "err"}`).join("\n"));
 
-  return { root, files: finalFiles, exclusions, limitsExceeded, timedOut, digest, totalBytes };
+  return { root, files: finalFiles, exclusions, limitsExceeded, timedOut, digest, totalBytes, bundledDependencies: bundledDeps };
 }
 
 // ============================================================
@@ -649,7 +756,11 @@ export function scanSkill(skillPath: string, skillName: string, options: ScanOpt
         scope: "global" as const,
         agents: [] as string[],
       };
-      const result = auditSecurity(skill, manifest);
+      const result = auditSecurity(
+        skill,
+        manifest,
+        snapshot ? { bundledDependencies: snapshot.bundledDependencies } : undefined
+      );
       // Scanner failures are diagnostics and completeness outcomes — never findings.
       const scannerFailures = result.findings.filter(f => /^SCAN-/.test(f.id));
       for (const sf of scannerFailures) {

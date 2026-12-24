@@ -63,9 +63,17 @@ jobs:
             echo "::error::package.json version $CURRENT does not match requested $RELEASE_VERSION. Commit the version bump first."
             exit 1
           fi
-          if git ls-remote --exit-code --tags origin "refs/tags/v$RELEASE_VERSION" >/dev/null; then
-            echo "::error::tag v$RELEASE_VERSION already exists"
-            exit 1
+          # A tag may already exist from an earlier attempt whose release step
+          # failed. Refuse only when it points somewhere other than the
+          # reviewed commit, so a retry can finish what a failure interrupted.
+          EXISTING=$(git ls-remote --tags origin "refs/tags/v$RELEASE_VERSION" | awk '{print $1}')
+          if [ -n "$EXISTING" ]; then
+            HEAD_SHA=$(git rev-parse HEAD)
+            if [ "$EXISTING" != "$HEAD_SHA" ]; then
+              echo "::error::tag v$RELEASE_VERSION already exists at $EXISTING, not at the reviewed commit $HEAD_SHA"
+              exit 1
+            fi
+            echo "tag v$RELEASE_VERSION already points at the reviewed commit; the release step will reuse it."
           fi
 
       - name: Test the reviewed package
@@ -91,6 +99,11 @@ jobs:
           RELEASE_VERSION: ${{ needs.verify.outputs.version }}
           RELEASE_SHA: ${{ needs.verify.outputs.sha }}
         run: |
+          # Idempotent: a retry after a later failure must not fail here.
+          if gh release view "v$RELEASE_VERSION" >/dev/null 2>&1; then
+            echo "release v$RELEASE_VERSION already exists; nothing to create."
+            exit 0
+          fi
           gh release create "v$RELEASE_VERSION" \
             --target "$RELEASE_SHA" \
             --title "Release v$RELEASE_VERSION" \
