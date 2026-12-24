@@ -81,6 +81,22 @@ jobs:
         working-directory: ./skill-audit
         run: npm ci
 
+      - name: Check npm supports trusted publishing
+        working-directory: ./skill-audit
+        run: |
+          # Trusted publishing needs npm >= 11.5.1. Fail with a clear message
+          # instead of a confusing ENEEDAUTH from the publish step.
+          NPM_VERSION=$(npm --version)
+          echo "npm $NPM_VERSION (node $(node --version))"
+          if ! node -e '
+            const [maj, min, patch] = process.argv[1].split(".").map(Number);
+            const ok = maj > 11 || (maj === 11 && (min > 5 || (min === 5 && patch >= 1)));
+            process.exit(ok ? 0 : 1);
+          ' "$NPM_VERSION"; then
+            echo "::error::npm $NPM_VERSION is older than 11.5.1, which trusted publishing requires."
+            exit 1
+          fi
+
       - name: Tests
         working-directory: ./skill-audit
         run: npm test
