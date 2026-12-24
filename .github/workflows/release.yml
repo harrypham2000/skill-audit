@@ -93,11 +93,22 @@ jobs:
       contents: write
 
     steps:
+      # `gh` shells out to git for the repository context, and this job starts
+      # with an empty workspace: without a checkout it fails with
+      # "fatal: not a git repository". `--repo` keeps the command correct even
+      # if that changes.
+      - name: Checkout
+        uses: actions/checkout@de0fac2e4500dabe0009e67214ff5f5447ce83dd  # v6.0.2
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+
       - name: Create the GitHub release
         env:
           GH_TOKEN: ${{ github.token }}
           RELEASE_VERSION: ${{ needs.verify.outputs.version }}
           RELEASE_SHA: ${{ needs.verify.outputs.sha }}
+          GH_REPO: ${{ github.repository }}
         run: |
           # Idempotent: a retry after a later failure must not fail here.
           if gh release view "v$RELEASE_VERSION" >/dev/null 2>&1; then
@@ -105,6 +116,7 @@ jobs:
             exit 0
           fi
           gh release create "v$RELEASE_VERSION" \
+            --repo "$GH_REPO" \
             --target "$RELEASE_SHA" \
             --title "Release v$RELEASE_VERSION" \
             --generate-notes
