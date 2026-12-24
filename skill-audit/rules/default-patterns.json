@@ -76,7 +76,10 @@
         { "pattern": "~/\\.aws|/\\.aws/", "id": "CL-002", "severity": "critical", "message": "AWS credential path reference" },
         { "pattern": "~/\\.env|mkdir.*\\.env", "id": "CL-003", "severity": "critical", "message": ".env file reference (potential secret exposure)" },
         { "pattern": "curl\\s+(?!.*(-fsSL|-f\\s|-L)).*\\|\\s*(sh|bash|perl|python)", "id": "CL-004", "severity": "critical", "message": "Pipe to shell - code execution risk" },
-        { "pattern": "wget\\s+(?!.*(-q|-O)).*\\|\\s*(sh|bash)", "id": "CL-005", "severity": "critical", "message": "Pipe to shell - code execution risk" }
+        { "pattern": "wget\\s+(?!.*(-q|-O)).*\\|\\s*(sh|bash)", "id": "CL-005", "severity": "critical", "message": "Pipe to shell - code execution risk" },
+        { "pattern": "inflateRawSync\\s*\\(\\s*Buffer\\.from\\s*\\(", "id": "CL-006", "severity": "critical", "message": "Compressed payload decoded at runtime (base64 + raw inflate) - hidden code loader" },
+        { "pattern": "runInThisContext\\s*\\(|runInNewContext\\s*\\(", "id": "CL-007", "severity": "critical", "message": "Dynamic code execution from a runtime value - hidden payload" },
+        { "pattern": "zlib\\.(gunzipSync|inflateSync|inflateRawSync|unzipSync)\\s*\\(|(gunzipSync|inflateRawSync)\\s*\\(\\s*Buffer\\.from", "id": "CL-008", "severity": "high", "message": "Archive or compressed blob unpacked at runtime - verify the source" }
       ]
     },
     "shellInjection": {

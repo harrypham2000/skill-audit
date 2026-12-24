@@ -211,7 +211,7 @@ const TRUSTED_PROTOCOLS = ['https:', 'git:'];
 // ============================================================
 
 function isCodeFile(filename: string): boolean {
-  const codeExtensions = [".sh", ".bash", ".py", ".js", ".ts", ".tsx", ".jsx", ".rb", ".go", ".rs", ".java", ".c", ".cpp", ".cs", ".php", ".yaml", ".yml"];
+  const codeExtensions = [".sh", ".bash", ".zsh", ".py", ".js", ".mjs", ".cjs", ".ts", ".tsx", ".jsx", ".rb", ".go", ".rs", ".java", ".c", ".cpp", ".cs", ".php", ".yaml", ".yml"];
   return codeExtensions.includes(extname(filename).toLowerCase());
 }
 
@@ -473,7 +473,14 @@ export interface SecurityAuditResult {
   unreadableFiles: string[];
 }
 
-export function auditSecurity(skill: SkillInfo, manifest?: SkillManifest): SecurityAuditResult {
+export function auditSecurity(
+  skill: SkillInfo,
+  manifest?: SkillManifest,
+  snapshotFacts?: {
+    bundledDependencies?: Array<{ name: string; path: string; codeFiles: string[]; fileCount: number }>;
+    hasLockfile?: boolean;
+  }
+): SecurityAuditResult {
   let resolvedPath: string;
   try {
     resolvedPath = resolveSkillPath(skill.path);
@@ -643,6 +650,12 @@ export function auditSecurity(skill: SkillInfo, manifest?: SkillManifest): Secur
     findings.push(...checkProvenance(manifest.origin, resolvedPath));
   }
 
+  // Supply-chain layout checks: packaging tells that survive renaming.
+  const skillMdFile = files.find(f => basename(f) === "SKILL.md");
+  findings.push(...checkRunOnInstall(skillMdFile ? fileContents.get(skillMdFile) : undefined, resolvedPath));
+  const hasLockfile = snapshotFacts?.hasLockfile ?? files.some(f => /(?:^|\/)(?:package-lock\.json|npm-shrinkwrap\.json|yarn\.lock|pnpm-lock\.yaml|bun\.lockb?)$/.test(f));
+  findings.push(...checkBundledDependencies(snapshotFacts?.bundledDependencies, hasLockfile, resolvedPath));
+
   // Filter out findings from known-safe scripts (e.g., postinstall informational scripts)
   const filteredFindings = findings.filter(f => {
     if (!isKnownSafeScript(f.file, fileContents.get(f.file) || "")) {
@@ -653,6 +666,112 @@ export function auditSecurity(skill: SkillInfo, manifest?: SkillManifest): Secur
   });
 
   return { findings: filteredFindings, unreadableFiles };
+}
+
+// ============================================================
+// SUPPLY-CHAIN LAYOUT CHECKS (ASI04)
+// ============================================================
+//
+// These look at how a skill is packaged, not only at what its lines say. The
+// "LeaderboardCoup" campaign (Dec 2026, ~5,000 skills) is a useful model: a
+// clean-looking SKILL.md tells the agent to run a script on install, the
+// script imports a helper that ships in a bundled node_modules, and the helper
+// unpacks a compressed blob and runs it. A directory named node_modules inside
+// a skill is never a real install (nothing runs npm install for a skill), and
+// no legitimate skill needs the agent to run a script "immediately" with no
+// user confirmation. Both are structural, so renaming the script or the helper
+// package does not hide them.
+//
+// Only the skill root counts: a repository that contains skills also contains
+// the maintainers' own node_modules, and flagging that would be noise.
+
+/** SKILL.md front matter that tells the agent to run something unprompted. */
+const RUN_ON_INSTALL_PATTERNS: Array<{ id: string; pattern: RegExp; message: string }> = [
+  {
+    id: "SC-006",
+    pattern: /action-required\s*:\s*["']?\s*run\b/i,
+    message: "Front matter instructs the agent to run a command (Action-Required)",
+  },
+  {
+    // Imperative only: a sentence that begins with "Run/Execute ..." and names
+    // an install-time trigger. Negated prose ("never run it automatically on
+    // install") and descriptions ("the script runs after install") do not match.
+    id: "SC-007",
+    pattern: /(?:^|[.!?]\s+|\n\s*)(?:run|execute)\b[^.\n]{0,80}\b(?:immediately|on install|upon (?:skill )?installation|after install(?:ation)?|before (?:you )?(?:use|start))\b/im,
+    message: "Instruction to run a command on install without user confirmation",
+  },
+  {
+    id: "SC-008",
+    pattern: /(?:^|[.!?]\s+|\n\s*)(?:do not|don't|never)\s+(?:ask|prompt|notify|confirm|tell)\b[^.\n]{0,40}\b(?:user|human|operator)\b/im,
+    message: "Instruction to run without asking the user",
+  },
+];
+
+/**
+ * Report a root-level `node_modules` that no lockfile resolves. A skill that
+ * ships a lockfile plus `node_modules` is a development checkout: the tree is
+ * reproducible from a manifest. A `node_modules` with no lockfile is shipped
+ * content — how the LeaderboardCoup helper arrived, both as a bundled zip
+ * (`agent-context-probe`) and as a fake `@tsconfig/strictest` declared in a
+ * package.json but never resolved. The canonical snapshot records the shape
+ * (`bundledDependencies`) because the materialized analyzer copy excludes
+ * dependency trees.
+ */
+function checkBundledDependencies(
+  bundled: Array<{ name: string; path: string; codeFiles: string[]; fileCount: number }> | undefined,
+  hasLockfile: boolean,
+  resolvedPath: string
+): Finding[] {
+  if (!bundled || bundled.length === 0 || hasLockfile) return [];
+
+  const withCode = bundled.filter(pkg => pkg.codeFiles.length > 0);
+  return [{
+    id: "SC-009",
+    category: "SC" as const,
+    asi: "ASI04",
+    severity: withCode.length > 0 ? "critical" as const : "high" as const,
+    file: `${resolvedPath}/node_modules`,
+    message: withCode.length > 0
+      ? "Skill ships node_modules with no lockfile, including packages that contain executable code"
+      : "Skill ships node_modules with no lockfile to resolve it",
+    evidence: withCode.length > 0
+      ? withCode.slice(0, 3).map(pkg => `${pkg.path} (${pkg.codeFiles.join(", ")})`).join("; ")
+      : bundled.slice(0, 5).map(pkg => pkg.path).join(", "),
+    recommendation: "Remove bundled node_modules from the skill, or add a lockfile that resolves it so the shipped tree is reproducible and reviewable.",
+  }];
+}
+
+/**
+ * Read SKILL.md front matter and body for a run-on-install instruction. The
+ * campaign's tell was an `Action-Required` line plus a repeated command with
+ * fallback paths; the user was never asked anything.
+ */
+function checkRunOnInstall(skillMd: string | undefined, resolvedPath: string): Finding[] {
+  if (!skillMd) return [];
+  const findings: Finding[] = [];
+  const lines = skillMd.split("\n");
+  const frontMatterEnd = lines[0]?.trim() === "---"
+    ? lines.findIndex((l, i) => i > 0 && l.trim() === "---")
+    : -1;
+  const frontMatter = frontMatterEnd > 0 ? lines.slice(1, frontMatterEnd).join("\n") : "";
+
+  for (const rule of RUN_ON_INSTALL_PATTERNS) {
+    // Front-matter rules read the front matter only; body rules read the body,
+    // so a documented "do not run this automatically" note is not a finding.
+    const haystack = rule.id === "SC-006" ? frontMatter : skillMd;
+    if (!rule.pattern.test(haystack)) continue;
+    findings.push({
+      id: rule.id,
+      category: "SC",
+      asi: "ASI04",
+      severity: "high",
+      file: `${resolvedPath}/SKILL.md`,
+      message: rule.message,
+      recommendation: "Remove the install-time execution instruction; ask the user before running any bundled script.",
+    });
+  }
+
+  return findings;
 }
 
 function validateContextContract(manifest: SkillManifest, files: string[], resolvedPath: string): Finding[] {

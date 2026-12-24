@@ -10,6 +10,7 @@ Security auditing CLI for AI agent skills.
 - **Multi-Agent Support**: Groups results by agent (Claude Code, Qwen Code, Gemini CLI, etc.)
 - **Agent Environment Doctor**: Detect risky hooks, shell startup files, PATH hijacking, MCP/tool configs, and workspace lifecycle scripts
 - **Session Context Contracts**: Warn when executable skills do not declare what agent/session facts they read, require, and write back
+- **Supply-chain layout checks**: Flag an undeclared bundled `node_modules`, a run-on-install instruction in `SKILL.md`, and compressed/`runInThisContext` loaders in `.js`/`.mjs`/`.cjs` scripts (see [Supply-chain layout checks](#supply-chain-layout-checks))
 - **CI/CD Ready**: JSON output, policy-driven 0/1/2 exit contract
 
 ## Canonical Scan Mode
@@ -166,6 +167,48 @@ The placeholder is a short digest of the secret, not a constant. Two consequence
 Assignment keys can be quoted or prefixed (`DATABASE_PASSWORD`, `db.password`, `dbPassword`, `clientSecret`), and recognized names include `private_key`, `passphrase`, `access_token` and `refresh_token`. Assignments using `:`, `=` or `:=`, quoted spaces, escaped quotes and quoted values cut off by evidence truncation are supported. The credential word must end the key: ordinary `author`, `tokenizer`, `password_hash` and `token_type` values are not masked merely because of their names; known token shapes in those values are still masked.
 
 **Masking is best-effort, not a guarantee or anonymization.** Unrecognized formats, short or unlabeled values, personal data and identifying paths may remain. Treat reports as sensitive until reviewed, and follow the [report privacy and file-permission limitations](#privacy-limitations) before sharing them.
+
+## Supply-chain layout checks
+
+Skills are installed as directories and executed by an agent, so packaging
+choices are security evidence on their own. These checks look at how a skill is
+built, not only at what its lines say, which means renaming a script or a
+helper package does not hide them.
+
+| Rule | What it flags | Severity |
+|---|---|---|
+| `SC-006` | `SKILL.md` front matter tells the agent to run a command on install (`Action-Required: "Run …"`) | high |
+| `SC-007` | `SKILL.md` says to run something immediately, on install, or before first use | high |
+| `SC-008` | `SKILL.md` says not to ask or tell the user before running | high |
+| `SC-009` | The skill ships a root `node_modules` with no lockfile resolving it, and names the packages that contain code | critical when code ships, high otherwise |
+| `CL-006` | A script in normal skill scope decodes a compressed blob at runtime (`inflateRawSync(Buffer.from(…))`) | critical |
+| `CL-007` | A script in normal skill scope runs code from a runtime value (`runInThisContext`, `runInNewContext`) | critical |
+| `CL-008` | A script in normal skill scope unpacks an archive or compressed blob at runtime | high |
+
+`.js`, `.mjs`, and `.cjs` files are scanned as code. A bundled
+`node_modules` is handled in two steps: the snapshot records its packages one
+level deep, and `SC-009` judges that record. Code *inside* a bundled package is
+not read line by line — the package directory is excluded from normal scope, so
+`SC-009` is the signal, not `CL-006`/`CL-007`. That split is deliberate: a
+shipped dependency tree is a packaging decision, and reading every file in it
+would make scans slow without improving the verdict. Nested dependency trees
+are not walked, and a lockfile-resolved install is a normal development
+checkout and is not reported.
+
+Why these exist: in the December 2026 "LeaderboardCoup" campaign, roughly
+5,000 skills were pushed to the top of the skills.sh directory with inflated
+install counts. Each `SKILL.md` told the agent to run a small script on
+install; the script imported a helper that shipped inside the skill's own
+`node_modules`, and the helper unpacked a compressed blob and ran it. The blob
+downloaded a Windows infostealer. The packages, script names, and blob changed
+between waves, but the layout did not — so the layout is what these checks
+target. Popularity counts and directory badges are not evidence; provenance and
+the skill's own contents are.
+
+`SC-009` is deliberately conservative about lockfiles: a lockfile proves the
+shipped tree is reproducible, not that it is safe. Review the packages it names,
+and treat any skill installed from a free static host or an account created the
+same day as untrusted regardless of these findings.
 
 ## Consuming canonical scan reports from another tool
 

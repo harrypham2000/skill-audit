@@ -2,6 +2,19 @@
 
 All notable changes to `@hungpg/skill-audit` are documented here.
 
+## [0.11.1] - 2026-12-24
+
+### Added
+
+- Supply-chain layout checks for the December 2026 "LeaderboardCoup" pattern, where ~5,000 skills reached the top of the skills.sh directory with inflated install counts and a run-on-install script that loaded a helper from the skill's own `node_modules`. New rules: `SC-006`/`SC-007`/`SC-008` (run-on-install or "do not ask the user" instructions in `SKILL.md`) and `SC-009` (a root `node_modules` that no lockfile resolves, naming packages that ship code). `CL-006`/`CL-007`/`CL-008` flag compressed-blob decoding and `runInThisContext` execution.
+- `.js`, `.mjs`, and `.cjs` files are now scanned as code; `.mjs` entry scripts were previously unscanned, which is exactly what the campaign shipped.
+- The canonical snapshot records root-level bundled packages (`bundledDependencies`) one level deep, so a bundled helper is reported from its packaging shape without reading the excluded dependency tree.
+
+### Notes
+
+- `SC-009` can newly reject a skill that ships an unresolved `node_modules`. A lockfile-resolved install is not reported. Code inside a bundled package is not read line by line; the packaging finding is the signal.
+- `SC-007` and `SC-008` match imperative sentences only, so documented manual steps and negated prose ("never run it automatically on install") do not produce findings.
+
 ## [0.11.0] - 2026-12-17
 
 ### Added
